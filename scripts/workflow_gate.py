@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from quality_gate import frames, audit, require, note
 import json
 import os
 import sys
@@ -130,6 +131,7 @@ def cmd_confirm_content(args: argparse.Namespace) -> None:
     output = Path(args.output).expanduser().resolve()
     validate_content_files(output)
     state = load_state(output)
+    state.update(style={}, frame_choice={}, keyframes={}, sample={})
     state["content"] = {
         "confirmed": True,
         "evidence": args.evidence.strip(),
@@ -144,6 +146,8 @@ def cmd_record_style(args: argparse.Namespace) -> None:
     state = load_state(output)
     if not state.get("content", {}).get("confirmed"):
         fail("content gate is not confirmed")
+    state.update(frame_choice={}, keyframes={}, sample={})
+    require(note(args.style), "empty style")
     state["style"] = {
         "selected": args.style.strip(),
         "evidence": args.evidence.strip(),
@@ -153,12 +157,35 @@ def cmd_record_style(args: argparse.Namespace) -> None:
     print("style gate recorded")
 
 
+def cmd_choose_frames(args):
+    output = Path(args.output).expanduser().resolve()
+    state = load_state(output)
+    verify(output, state, "choice")
+    require(note(args.evidence), "record user choice")
+    if state.get("frame_choice", {}).get("mode") != args.mode:
+        state.update(keyframes={}, sample={})
+    state["frame_choice"] = dict(mode=args.mode, evidence=args.evidence.strip(), at=now_iso())
+    atomic_json_write(state_path(output), state)
+
+
+def cmd_confirm_frames(args):
+    output = Path(args.output).expanduser().resolve()
+    state = load_state(output)
+    verify(output, state, "keyframes")
+    require((output / "keyframes" / "index.html").is_file(), "missing static HTML review page")
+    state.update(keyframes=dict(evidence=args.evidence.strip(), digest=frames(output),
+                                confirmed_at=now_iso()), sample={})
+    atomic_json_write(state_path(output), state)
+
+
 def cmd_confirm_sample(args: argparse.Namespace) -> None:
     output = Path(args.output).expanduser().resolve()
     state = load_state(output)
     if not state.get("style", {}).get("selected"):
         fail("style gate is not confirmed")
+    verify(output, state, "sample")
     state["sample"] = {
+        "digest": audit(output, "sample"),
         "confirmed": True,
         "evidence": args.evidence.strip(),
         "confirmed_at": now_iso(),
@@ -170,14 +197,40 @@ def cmd_confirm_sample(args: argparse.Namespace) -> None:
 def cmd_check(args: argparse.Namespace) -> None:
     output = Path(args.output).expanduser().resolve()
     state = load_state(output)
-    validate_content_files(output)
-    if not state.get("content", {}).get("confirmed"):
-        fail("cannot enter style stage: content gate is not confirmed")
-    if args.next in {"sample", "full"} and not state.get("style", {}).get("selected"):
-        fail(f"cannot enter {args.next} stage: style gate is not confirmed")
-    if args.next == "full" and not state.get("sample", {}).get("confirmed"):
-        fail("cannot enter full stage: sample gate is not confirmed")
+    verify(output, state, args.next)
     print(f"gate check passed for next stage: {args.next}")
+
+
+def verify(output, state, stage):
+    validate_content_files(output)
+    require(state["content"].get("confirmed") and note(state["content"].get("evidence")), "confirm content first")
+    if stage == "style":
+        return
+    require(note(state["style"].get("selected")) and note(state["style"].get("evidence")), "select style first")
+    if stage == "choice":
+        return
+    keys = state.get("keyframes", {})
+    choice = state.get("frame_choice", {})
+    # Earlier versions only supported approved PNGs, never implicit skipping.
+    legacy = "frame_choice" not in state and note(keys.get("evidence")) and keys.get("digest")
+    mode = "review" if legacy else choice.get("mode")
+    require(legacy or (mode in ("review", "skip") and note(choice.get("evidence"))),
+            "ask user and record choose-keyframes --mode review or skip")
+    if stage == "keyframes":
+        require(mode == "review", "static review skipped; check --next sample")
+        return
+    if mode == "review":
+        require(note(keys.get("evidence")) and keys.get("digest") == frames(output, legacy=bool(legacy)), "confirm four current keyframes")
+    if stage == "sample":
+        return
+    if stage == "preview":
+        audit(output, "sample")
+        return
+    sample = state["sample"]
+    require(sample.get("confirmed") and note(sample.get("evidence"))
+            and sample.get("digest") == audit(output, "sample"), "confirm current audited sample")
+    if stage == "deliver":
+        audit(output, "final")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -200,6 +253,17 @@ def parser() -> argparse.ArgumentParser:
     record_style.add_argument("--evidence", required=True)
     record_style.set_defaults(func=cmd_record_style)
 
+    choice = sub.add_parser("choose-keyframes")
+    choice.add_argument("--output", required=True)
+    choice.add_argument("--mode", choices=("review", "skip"), required=True)
+    choice.add_argument("--evidence", required=True)
+    choice.set_defaults(func=cmd_choose_frames)
+
+    keys = sub.add_parser("confirm-keyframes")
+    keys.add_argument("--output", required=True)
+    keys.add_argument("--evidence", required=True)
+    keys.set_defaults(func=cmd_confirm_frames)
+
     confirm_sample = sub.add_parser("confirm-sample", help="record explicit approval of the complete sample")
     confirm_sample.add_argument("--output", required=True)
     confirm_sample.add_argument("--evidence", required=True)
@@ -207,14 +271,19 @@ def parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="verify prerequisites for the requested next stage")
     check.add_argument("--output", required=True)
-    check.add_argument("--next", choices=("style", "sample", "full"), required=True)
+    check.add_argument("--next", choices=("style", "choice", "keyframes", "sample", "preview", "full", "deliver"), required=True)
     check.set_defaults(func=cmd_check)
     return root
 
 
 def main() -> None:
     args = parser().parse_args()
-    args.func(args)
+    try:
+        if hasattr(args, "evidence"):
+            require(note(args.evidence), "empty evidence")
+        args.func(args)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+        fail(str(exc))
 
 
 if __name__ == "__main__":

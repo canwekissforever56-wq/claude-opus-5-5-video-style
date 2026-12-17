@@ -10,15 +10,17 @@ An explainer-video skill for Codex. Start with only a topic or existing narratio
 2. **事实研究与内容细化**：明确受众、目标、钩子、核心问题、解释结构、案例、边界、结尾和交付要求。
 3. **确认内容**：先交付并确认 `CONTENT_BRIEF.md`、`FACT_CHECK.md` 和风格无关的 `STORYBOARD.md` 初稿。
 4. **选择风格**：基于已确认内容，从完整风格索引中推荐三个有明显差异的方案，并展示原始参考图；也可以直接采用用户已指定的风格。
-5. **约 20 秒 HTML 样片**：研究所选风格的图片、参考视频和源码，制作可播放、暂停、拖动和重播的连续动画样片。
-6. **样片确认后制作全片**：沿用通过的视觉规范完成完整 HTML，检查时间轴、事实逻辑、动效、可读性与声音。
-7. **按需导出 MP4**：HTML 是默认交付；只有用户要求时才导出视频文件。
+5. 按 [质量验收规范](references/quality.md) 让用户选择 A 先看四张精细静帧（离线 HTML、左右切换、PNG 原图，整组批准后做样片），或 B 跳过静帧直接做约20秒样片。没有回答时不代选。
+6. **约 20 秒 HTML 样片**：研究所选风格的图片、参考视频和源码，制作可播放、暂停、拖动和重播的连续动画样片。
+7. **样片确认后制作全片**：沿用通过的视觉规范完成完整 HTML，检查时间轴、事实逻辑、动效、可读性与声音。
+8. 样片展示和成片交付前分别检查每一帧，每 0.5 秒抽帧审看，复查接缝和声音。
+9. **按需导出 MP4**：HTML 是默认交付；只有用户要求时才导出视频文件。
 
-内容确认先于风格确认，风格确认先于样片确认。未获得相应确认时，不提前扩展全片。
+内容确认先于风格确认，风格确认后选择是否审阅静帧，动态样片始终需要确认。未获得相应确认时，不提前扩展全片。
 
 ### 硬性门禁 / Deterministic Gates
 
-关键确认不再只依赖长篇文字说明。新作品可用 `workflow_gate.py` 初始化三份内容文档并记录确认状态：
+关键确认不再只依赖长篇文字说明。新作品必须用 `workflow_gate.py` 初始化三份内容文档并记录确认状态：
 
 ```sh
 python scripts/workflow_gate.py init --output ../my-film --topic "My topic"
@@ -26,7 +28,7 @@ python scripts/workflow_gate.py confirm-content --output ../my-film --evidence "
 python scripts/workflow_gate.py check --output ../my-film --next style
 ```
 
-`check --next style` 只有在 `CONTENT_BRIEF.md`、`FACT_CHECK.md`、`STORYBOARD.md` 已填实且内容确认已记录时才会通过。脚本还支持 `record-style`、`confirm-sample`，以及进入 `sample`、`full` 阶段前的检查。
+`check --next style` 只有在 `CONTENT_BRIEF.md`、`FACT_CHECK.md`、`STORYBOARD.md` 已填实且内容确认已记录时才会通过。后续依次检查 choice、按需检查 keyframes、再检查 sample、preview、full、deliver。缺少选择记录、选看后缺少关键帧批准、逐帧证据或有效审看记录会阻止对应阶段。
 
 ## 风格库 / Style Library
 
